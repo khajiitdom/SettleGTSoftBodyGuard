@@ -1,4 +1,4 @@
-name: Build Faster HDT-SMP (official dev) + GTSoftBody bridge + Discontinuity Guard (AVX2 + PDB)
+name: Build FSMP 4.2.0-beta.2 + GTSoftBody bridge + Discontinuity Guard (layout-safe, AVX2 + PDB)
 on:
   workflow_dispatch:
   push:
@@ -67,6 +67,7 @@ jobs:
       - name: Collect DLL + PDB (must come from the same build) and validate
         shell: pwsh
         run: |
+          $workspace = "${{ github.workspace }}"
           $dist = "${{ github.workspace }}/dist/SKSE/Plugins"
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           $dll = Get-ChildItem -Path "${{ github.workspace }}/hdtSMP64/out/build/vs2022-windows-avx2" -Recurse -Filter hdtsmp64.dll | Where-Object { $_.FullName -match 'Release' } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
