@@ -1,0 +1,244 @@
+diff --git a/src/ActorManager.h b/src/ActorManager.h
+--- a/src/ActorManager.h
++++ b/src/ActorManager.h
+@@ -65,10 +65,17 @@
+ 
+ 			RE::BSTSmartPointer<SkyrimSystem> createSystem(MeshKind kind, RE::NiNode* skeleton, RE::NiAVObject* model, std::unordered_map<RE::BSFixedString, RE::BSFixedString>&& renameMap, SkyrimSystem* oldSystem);
+ 
++			PhysicsItem() = default;
++			PhysicsItem(const PhysicsItem&) = delete;
++			PhysicsItem& operator=(const PhysicsItem&) = delete;
++			PhysicsItem(PhysicsItem&& a_rhs);
++			PhysicsItem& operator=(PhysicsItem&& a_rhs);
++			~PhysicsItem();
++
+ 			RE::BSTSmartPointer<SkyrimSystem> m_physics;
+-			std::shared_ptr<ExternalClaim> m_claim;
+-			void releaseClaim();
+ 			bool m_hasDynamicPhysics = false;
++			std::uint32_t m_claimHandle = 0;
++			void releaseClaim();
+ 		};
+ 
+ 		struct Head
+diff --git a/src/ActorManager.cpp b/src/ActorManager.cpp
+--- a/src/ActorManager.cpp
++++ b/src/ActorManager.cpp
+@@ -1,4 +1,5 @@
+-
++#include <cstddef>
++#include <utility>
+ #include "ActorManager.h"
+ #include "PluginInterfaceImpl.h"
+ #include "Profiling.h"
+@@ -166,6 +167,13 @@
+ 
+ 	ActorManager::ActorManager()
+ 	{
++		// SMPFixes walks these private FSMP records using fixed offsets and strides.
++		// Keep PhysicsItem/HeadPart byte-for-byte compatible with the legacy layout.
++		static_assert(sizeof(PhysicsItem) == 0x70, "PhysicsItem size changed: SMPFixes uses a 0x70 stride");
++		static_assert(offsetof(PhysicsItem, m_physics) == 0x60, "PhysicsItem::m_physics moved");
++		static_assert(offsetof(PhysicsItem, m_hasDynamicPhysics) == 0x68, "PhysicsItem::m_hasDynamicPhysics moved");
++		static_assert(offsetof(PhysicsItem, m_claimHandle) == 0x6C, "PhysicsItem::m_claimHandle moved");
++		static_assert(sizeof(Head::HeadPart) == 0xC8, "HeadPart size changed: SMPFixes uses a 0xC8 stride");
+ 	}
+ 
+ 	ActorManager::~ActorManager()
+@@ -699,6 +707,30 @@
+ 		}
+ 	}
+ 
++	ActorManager::PhysicsItem::PhysicsItem(PhysicsItem&& a_rhs) :
++		physicsFile(std::move(a_rhs.physicsFile)),
++		m_physics(std::move(a_rhs.m_physics)),
++		m_hasDynamicPhysics(std::exchange(a_rhs.m_hasDynamicPhysics, false)),
++		m_claimHandle(std::exchange(a_rhs.m_claimHandle, 0))
++	{}
++
++	ActorManager::PhysicsItem& ActorManager::PhysicsItem::operator=(PhysicsItem&& a_rhs)
++	{
++		if (this != &a_rhs) {
++			clearPhysics();
++			physicsFile = std::move(a_rhs.physicsFile);
++			m_physics = std::move(a_rhs.m_physics);
++			m_hasDynamicPhysics = std::exchange(a_rhs.m_hasDynamicPhysics, false);
++			m_claimHandle = std::exchange(a_rhs.m_claimHandle, 0);
++		}
++		return *this;
++	}
++
++	ActorManager::PhysicsItem::~PhysicsItem()
++	{
++		releaseClaim();
++	}
++
+ 	void ActorManager::PhysicsItem::setPhysics(RE::BSTSmartPointer<SkyrimSystem>& system, bool active)
+ 	{
+ 		clearPhysics();
+@@ -731,9 +763,9 @@
+ 
+ 	void ActorManager::PhysicsItem::releaseClaim()
+ 	{
+-		if (m_claim) {
+-			m_claim->release();
+-			m_claim.reset();
++		if (m_claimHandle != 0) {
++			ExternalOwnerRegistry::instance().dropClaim(m_claimHandle);
++			m_claimHandle = 0;
+ 		}
+ 	}
+ 
+@@ -774,9 +806,14 @@
+ 			const SkyrimMeshClaimContext context(kind, skeleton, model, physicsFile.first.c_str(), renameMap);
+ 			const auto* ref = skeleton->GetUserData();
+ 			if (auto claim = ExternalOwnerRegistry::instance().tryClaim(context, ref ? ref->GetFormID() : 0)) {
+-				logger::info("External mesh owner {} took over physics file {}.", claim->ownerName(), physicsFile.first.c_str());
+-				m_claim = std::move(claim);
+-				return nullptr;
++				const std::string ownerName = claim->ownerName();
++				const std::uint32_t handle = ExternalOwnerRegistry::instance().holdClaim(std::move(claim));
++				if (handle != 0) {
++					logger::info("External mesh owner {} took over physics file {}.", ownerName, physicsFile.first.c_str());
++					m_claimHandle = handle;
++					return nullptr;
++				}
++				logger::warn("Could not retain external mesh claim for {}; falling back to native FSMP simulation.", physicsFile.first.c_str());
+ 			}
+ 		}
+ 
+diff --git a/src/ExternalOwner.h b/src/ExternalOwner.h
+--- a/src/ExternalOwner.h
++++ b/src/ExternalOwner.h
+@@ -7,6 +7,7 @@
+ #include <memory>
+ #include <mutex>
+ #include <string>
++#include <unordered_map>
+ #include <vector>
+ 
+ namespace hdt
+@@ -45,6 +46,10 @@
+ 
+ 		std::vector<std::uint32_t> removeOwner(IMeshOwner* owner);
+ 
++		// PhysicsItem stores only this compact handle; the shared claim remains outside layout-sensitive FSMP records.
++		std::uint32_t holdClaim(std::shared_ptr<ExternalClaim> claim);
++		void dropClaim(std::uint32_t handle);
++
+ 		std::shared_ptr<ExternalClaim> tryClaim(const IMeshClaimContext& context, std::uint32_t actorFormId = 0);
+ 
+ 		std::vector<std::string> ownerNames() const;
+@@ -59,5 +64,7 @@
+ 		std::mutex m_callbackMutex;
+ 		mutable std::mutex m_mutex;
+ 		std::vector<std::shared_ptr<OwnerState>> m_owners;
++		std::uint32_t m_nextHandle = 1;
++		std::unordered_map<std::uint32_t, std::shared_ptr<ExternalClaim>> m_heldClaims;
+ 	};
+ }
+diff --git a/src/ExternalOwner.cpp b/src/ExternalOwner.cpp
+--- a/src/ExternalOwner.cpp
++++ b/src/ExternalOwner.cpp
+@@ -71,26 +71,88 @@
+ 
+ 	std::vector<std::uint32_t> ExternalOwnerRegistry::removeOwner(IMeshOwner* owner)
+ 	{
+-		std::lock_guard<std::mutex> callbackLock(m_callbackMutex);
++		std::vector<std::uint32_t> actors;
++		std::vector<std::shared_ptr<ExternalClaim>> retiredClaims;
++		{
++			std::lock_guard<std::mutex> callbackLock(m_callbackMutex);
++			std::lock_guard<std::mutex> lock(m_mutex);
++
++			const auto found = std::find_if(m_owners.begin(), m_owners.end(), [owner](const auto& e) { return e->owner == owner; });
++			if (found == m_owners.end()) {
++				return actors;
++			}
++
++			const std::shared_ptr<OwnerState> state = *found;
++			for (const auto& live : state->live) {
++				if (live.actorFormId != 0 && std::find(actors.begin(), actors.end(), live.actorFormId) == actors.end()) {
++					actors.push_back(live.actorFormId);
++				}
++			}
++
++			state->removed = true;
++			state->live.clear();
++			for (auto it = m_heldClaims.begin(); it != m_heldClaims.end();) {
++				if (it->second && it->second->m_owner == state) {
++					retiredClaims.push_back(std::move(it->second));
++					it = m_heldClaims.erase(it);
++				} else {
++					++it;
++				}
++			}
++			m_owners.erase(found);
++		}
++
++		// Destroy after releasing both locks: ExternalClaim::release takes them again.
++		retiredClaims.clear();
++		return actors;
++	}
++
++	std::uint32_t ExternalOwnerRegistry::holdClaim(std::shared_ptr<ExternalClaim> claim)
++	{
++		if (!claim) {
++			return 0;
++		}
++
+ 		std::lock_guard<std::mutex> lock(m_mutex);
++		if (claim->m_owner->removed) {
++			return 0;
++		}
+ 
+-		std::vector<std::uint32_t> actors;
+-		const auto found = std::find_if(m_owners.begin(), m_owners.end(), [owner](const auto& e) { return e->owner == owner; });
+-		if (found == m_owners.end()) {
+-			return actors;
++		const std::uint32_t firstHandle = m_nextHandle;
++		do {
++			const std::uint32_t handle = m_nextHandle++;
++			if (m_nextHandle == 0) {
++				m_nextHandle = 1;
++			}
++			if (handle != 0 && m_heldClaims.find(handle) == m_heldClaims.end()) {
++				m_heldClaims.emplace(handle, std::move(claim));
++				return handle;
++			}
++		} while (m_nextHandle != firstHandle);
++
++		return 0;
++	}
++
++	void ExternalOwnerRegistry::dropClaim(std::uint32_t handle)
++	{
++		if (handle == 0) {
++			return;
+ 		}
+ 
+-		const std::shared_ptr<OwnerState> state = *found;
+-		for (const auto& live : state->live) {
+-			if (live.actorFormId != 0 && std::find(actors.begin(), actors.end(), live.actorFormId) == actors.end()) {
+-				actors.push_back(live.actorFormId);
++		std::shared_ptr<ExternalClaim> claim;
++		{
++			std::lock_guard<std::mutex> lock(m_mutex);
++			const auto found = m_heldClaims.find(handle);
++			if (found == m_heldClaims.end()) {
++				return;
+ 			}
++			claim = std::move(found->second);
++			m_heldClaims.erase(found);
+ 		}
+ 
+-		state->removed = true;
+-		state->live.clear();
+-		m_owners.erase(found);
+-		return actors;
++		if (claim) {
++			claim->release();
++		}
+ 	}
+ 
+ 	std::shared_ptr<ExternalClaim> ExternalOwnerRegistry::tryClaim(const IMeshClaimContext& context, std::uint32_t actorFormId)

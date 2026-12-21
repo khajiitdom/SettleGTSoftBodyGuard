@@ -15,12 +15,12 @@ jobs:
       - name: Checkout this repo (bridge_core + patch)
         uses: actions/checkout@v4
 
-      - name: Clone official Faster HDT-SMP (dev, pinned)
+      - name: Clone official Faster HDT-SMP v4.2.0-beta.2 (pinned)
         shell: bash
         run: |
           git clone https://github.com/DaymareOn/hdtSMP64.git hdtSMP64
           cd hdtSMP64
-          git checkout b4b4543102561f4953b10f9afbc38c07345154b3
+          git checkout a17372c5ae66a95916c26c4f835ac6caeba76e40
           git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
 
       - name: Apply GTSoftBody bridge + Discontinuity Guard patch
@@ -32,6 +32,12 @@ jobs:
             git apply --ignore-whitespace --whitespace=nowarn -p1 ../patch/fsmp_official_gtbridge_guard.patch
           fi
           git status --short
+
+      - name: Apply layout-safe PhysicsItem ownership patch
+        shell: bash
+        run: |
+          cd hdtSMP64
+          git apply --whitespace=nowarn -p1 ../patch/fsmp_physicsitem_layoutsafe.patch
 
       - name: Cache vcpkg binaries
         uses: actions/cache@v4
@@ -81,6 +87,18 @@ jobs:
           if (-not $text.Contains("GTFSMP_GetContactBridgeV1")) { Write-Error "Bridge export missing"; exit 1 }
           if (-not $text.Contains("guardDiscontinuities")) { Write-Error "Discontinuity Guard config missing"; exit 1 }
           if ($text.Contains("world-collision interface")) { Write-Error "Settle 1.x world-collision code is still present"; exit 1 }
+          $actorHeader = Get-Content (Join-Path $workspace "hdtSMP64/src/ActorManager.h") -Raw
+          $actorSource = Get-Content (Join-Path $workspace "hdtSMP64/src/ActorManager.cpp") -Raw
+          foreach ($required in @("std::uint32_t m_claimHandle = 0;", "bool m_hasDynamicPhysics = false;")) {
+            if (-not $actorHeader.Contains($required)) { throw "Layout-safe PhysicsItem field missing: $required" }
+          }
+          foreach ($required in @("sizeof(PhysicsItem) == 0x70", "offsetof(PhysicsItem, m_physics) == 0x60", "offsetof(PhysicsItem, m_hasDynamicPhysics) == 0x68", "offsetof(PhysicsItem, m_claimHandle) == 0x6C", "sizeof(Head::HeadPart) == 0xC8")) {
+            if (-not $actorSource.Contains($required)) { throw "Compile-time layout guard missing: $required" }
+          }
+          if ($actorHeader.Contains("std::shared_ptr<ExternalClaim> m_claim")) {
+            throw "PhysicsItem still embeds a shared_ptr<ExternalClaim>; SMPFixes layout remains unsafe"
+          }
+
           $pdbText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes("$dist/hdtSMP64.pdb"))
           if (-not $pdbText.Contains("IMeshClaim")) { Write-Error "Mesh owner API (IMeshClaim) missing from PDB"; exit 1 }
           Write-Host "OK: official FSMP + GTSoftBody bridge + Guard + IMeshClaim owner API + PDB"
