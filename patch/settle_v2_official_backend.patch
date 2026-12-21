@@ -1,7 +1,7 @@
 diff --git a/src/PluginInterfaceImpl.cpp b/src/PluginInterfaceImpl.cpp
 --- a/src/PluginInterfaceImpl.cpp
 +++ b/src/PluginInterfaceImpl.cpp
-@@ -41,4 +41,0 @@ void hdt::PluginInterfaceImpl::onPostPostLoad()
+@@ -40,4 +40,0 @@ void hdt::PluginInterfaceImpl::onPostPostLoad()
 -		// Flobrim fork: world-collision interface (WorldCollisionAPI.h)
 -		m_skseMessagingInterface->Dispatch(world::MSG_WORLD_COLLISION_INTERFACE,
 -			static_cast<world::IWorldCollision*>(WorldColliderManager::get()), sizeof(void*), nullptr);
