@@ -1,54 +1,62 @@
-# Settle + GTSoftBody + FSMP Discontinuity Guard + GPUSMP Owner API
+# SettleGTSoftBodyGuard v2
 
-> **Migration status:** the current `main` build is the legacy combined Settle 1.x / custom-FSMP architecture. It is **not yet the Settle 2.0 architecture**. See [MIGRATION_V2.md](MIGRATION_V2.md) for the v2 target and release gates.
+Settle 2.0 seat and riding behavior, with the project's GTSoftBody contact bridge, FSMP Discontinuity Guard, and GPUSMP mesh-owner integration.
 
-## Current main-branch build (legacy)
+## v2 architecture
 
-Base: [Flob26/Settle-hdtSMP64](https://github.com/Flob26/Settle-hdtSMP64) at `b9364b80257786d2077598ee6eb81af9c8c4ff17` (FSMP 4.1.1 + Settle 1.x fork, horse support).
+- **Settle 2.0** is a standalone SKSE plugin built as `Settle.dll`. It uses the official Faster HDT-SMP backend through `DynamicHDT.SwapPhysicsFile`.
+- **The custom FSMP extension** is retained only for GTSoftBody contacts, Discontinuity Guard, and GPUSMP mesh ownership. The build no longer advertises the legacy Settle 1.x `WorldCollisionAPI`, so Settle 2.0 selects its official-FSMP backend.
+- **Settle.dll is generic x64**, not AVX2-specific. The custom FSMP extension remains AVX2-specific and is optional when only Settle 2.0 is needed.
+- **Discontinuity Guard and layout compatibility remain enabled.** Guard state is stored outside layout-sensitive FSMP objects. Compile-time assertions protect `SkyrimSystem`, `PhysicsItem`, and `HeadPart` contracts.
+- **FSMP Clothing Clipping Fix works as-is.** There is no Collision Only package and no Settle + Clipping Fix compatibility package.
 
-Patch: `patch/settle_bridge_guard_layoutsafe.patch`
+## Build artifacts
 
-- GTSoftBody contact bridge producer and ABI v1.1 core.
-- FSMP Discontinuity Guard, with guard state kept outside layout-sensitive FSMP classes.
-- Upstream mesh-owner API / frame-event integration (Plugin API 2.2.0) for GPUSMPPhysicsNG.
-- Layout assertions for Banner Physics and SMPFixes compatibility.
-- AVX2 + PDB build.
+The `Build SettleGTSoftBodyGuard v2` workflow builds both outputs from pinned upstream revisions.
 
-The current workflow still produces the legacy artifact:
+| Artifact | Contents | Use |
+|---|---|---|
+| `SettleGTSoftBodyGuard-v2-Combined-AVX2` | `Settle.dll`, Settle data/INI, custom `hdtSMP64.dll` + matching PDB | Full GTSoftBody + Guard + GPUSMP configuration |
+| `Settle-2.0-Official-FSMP` | `Settle.dll` and Settle data/INI only | Settle 2.0 with an unmodified official FSMP installation |
 
-`hdtSMP64-Settle-GTBridge-Guard-Owner-avx2-with-pdb`
+Install GPUSMPPhysicsNG separately when using its mesh-owner integration. Keep the custom FSMP DLL and its matching PDB together. The Settle plugin and its data files are independent of the AVX2 extension.
 
-Do not interpret this artifact as a Settle 2.0 release. The legacy FSMP fork exposes the Settle 1.x `WorldCollisionAPI`; Settle 2.0 detects that interface and can select its legacy fork mode instead of the new official-FSMP backend.
+## Settle 2.0 behavior
 
-## Target v2 architecture
+The upstream Settle 2.0 implementation supplies:
 
-- **Settle 2.0** is installed as its own `Settle.dll` plugin and uses the official Faster HDT-SMP backend.
-- **Official Faster HDT-SMP** is the normal base; Settle no longer requires a modified `hdtsmp64.dll`.
-- **FSMP custom extension** remains optional for GTSoftBody and GPUSMP functionality only. It must not expose the legacy Settle 1.x `WorldCollisionAPI`.
-- **FSMP Discontinuity Guard** remains integrated.
-- **Layout compatibility** remains mandatory; guard settings/state must not grow `SkyrimSystem` or `SkyrimPhysicsWorld`.
-- No Collision Only variant and no Settle-specific Clothing Clipping Fix compatibility package.
+- Seat collision and seated cloth hug.
+- Long-skirt thigh/shin collider while seated.
+- Skin-aware hip/leg clearance and increased body-collider margin.
+- Riding refresh after outfit changes and 3D reloads.
+- Physics swap recovery after loading a save while seated or mounted.
+- One generic `Settle.dll` build for supported x64 CPUs.
 
-The extension DLL/PDB may remain an AVX2-specific build. Settle's `Settle.dll` is independent of that CPU-specific build.
+`bAutoHug = 0` disables seated hug; `bRidingHug = 0` disables riding hug. These settings do not disable all seat collision.
 
-## Build and usage (current legacy workflow)
+## Custom FSMP extension
 
-1. Upload the repository contents to GitHub.
-2. Run **Actions → Build hdtSMP64**.
-3. Download `hdtSMP64-Settle-GTBridge-Guard-Owner-avx2-with-pdb`.
-4. Keep `hdtSMP64.dll` and `hdtSMP64.pdb` together when using the legacy build.
-5. Install GPUSMPPhysicsNG separately.
+The extension keeps:
 
-These steps describe the current legacy artifact only. Follow [MIGRATION_V2.md](MIGRATION_V2.md) for the planned v2 packaging and validation contract.
+- GTSoftBody Contact Bridge ABI v1.1, generation-safe target ownership, bounded snapshots and contact collection.
+- FSMP Discontinuity Guard for teleport, pose snap, and fresh-system settling.
+- Plugin API 2.2.0 mesh-owner and frame-event interface for GPUSMPPhysicsNG.
+- Layout-safe external mesh ownership and compile-time layout assertions.
 
-## Runtime switches
+Settle 2.0's legacy fork interface message is explicitly suppressed in the custom FSMP build. This prevents the standalone plugin from choosing the Settle 1.x backend.
 
-- Disable the Guard without rebuilding: `hdtSkinnedMeshConfigs/configs.json` → `"guardDiscontinuities": false`.
+## Configuration
+
+- Disable Discontinuity Guard without rebuilding: `hdtSkinnedMeshConfigs/configs.json` → `"guardDiscontinuities": false`.
 - Disable GPU simulation: `GPUSMPPhysicsNG/Settings.json` → `"Enabled": false`.
+- Settle settings: `Data/SKSE/Plugins/Settle.ini`.
 
-## Compatibility references
+## Pinned source revisions
 
-- [Settle 2.0](https://github.com/Flob26/Settle)
-- [FSMP Discontinuity Guard](https://github.com/YoucefNabil/FSMP-Discontinuity-Guard)
-- [GTContactBridge core](bridge_core/README.md)
-- [Migration v2 contract](MIGRATION_V2.md)
+- Settle 2.0.0: [Flob26/Settle @ 3fa22f3](https://github.com/Flob26/Settle/commit/3fa22f3c56bfd144002369059bae21676559dfca)
+- Custom FSMP base: [Flob26/Settle-hdtSMP64 @ b9364b8](https://github.com/Flob26/Settle-hdtSMP64/commit/b9364b80257786d2077598ee6eb81af9c8c4ff17)
+- Guard reference: [YoucefNabil/FSMP-Discontinuity-Guard @ 2482933](https://github.com/YoucefNabil/FSMP-Discontinuity-Guard/commit/2482933c2aa0e15d679eb9ffbf1696d45992bf42)
+
+## Build verification
+
+A v2 release is considered verified only when the GitHub Actions workflow succeeds, the custom FSMP no longer advertises `MSG_WORLD_COLLISION_INTERFACE`, the GTContactBridge export and Owner API are present, and both packaged DLLs are produced. In-game outfit, sitting, riding, and save-load behavior still requires runtime confirmation in Skyrim.
