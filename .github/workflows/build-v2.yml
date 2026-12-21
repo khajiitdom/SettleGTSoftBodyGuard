@@ -2,7 +2,7 @@ name: Build SettleGTSoftBodyGuard v2 (Settle 2.0 + GTSoftBody + Guard + GPUSMP)
 
 on:
   push:
-    branches: [migration/settle-2.0-architecture]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
