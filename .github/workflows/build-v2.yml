@@ -1,0 +1,189 @@
+name: Build SettleGTSoftBodyGuard v2 (Settle 2.0 + GTSoftBody + Guard + GPUSMP)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-v2:
+    runs-on: windows-2022
+    steps:
+      - name: Disable CRLF conversion
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Checkout migration branch
+        uses: actions/checkout@v4
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: vcpkg-settlegt-v2-${{ hashFiles('patch/**', '.github/workflows/build-v2.yml') }}
+          restore-keys: vcpkg-settlegt-v2-
+
+      - name: Clone custom FSMP extension base
+        shell: bash
+        run: |
+          git clone --branch flobrim-world-collision https://github.com/Flob26/Settle-hdtSMP64.git hdtSMP64
+          cd hdtSMP64
+          git checkout 030db060cc983734c62805e2106d279c2a82e45b
+          git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
+
+      - name: Apply GTSoftBody + Guard + GPUSMP extension patch
+        shell: bash
+        run: |
+          cd hdtSMP64
+          git apply --whitespace=nowarn -p1 ../patch/settle_bridge_guard_layoutsafe.patch
+
+      - name: Disable Settle 1.x interface advertisement
+        shell: bash
+        run: |
+          cd hdtSMP64
+          git apply --whitespace=nowarn -p1 ../patch/settle_v2_official_backend.patch
+          if grep -q "MSG_WORLD_COLLISION_INTERFACE" src/PluginInterfaceImpl.cpp; then
+            echo "Legacy Settle 1.x interface is still being advertised"
+            exit 1
+          fi
+
+      - name: Configure custom FSMP extension (AVX2)
+        shell: pwsh
+        working-directory: hdtSMP64
+        run: |
+          $cache = "$env:LOCALAPPDATA\vcpkg\archives"
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$cache,readwrite"
+          New-Item -ItemType Directory -Force -Path "${{ github.workspace }}/out/plugins/SKSE/Plugins" | Out-Null
+          cmake --preset vs2022-windows-avx2 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_MANIFEST_MODE=ON `
+            -DCompiledPluginsPath="${{ github.workspace }}/out/plugins"
+
+      - name: Build custom FSMP extension
+        shell: pwsh
+        working-directory: hdtSMP64
+        run: cmake --build out/build/vs2022-windows-avx2 --config Release
+
+      - name: Clone Settle 2.0.0 and its pinned CommonLib
+        shell: pwsh
+        run: |
+          git clone https://github.com/Flob26/Settle.git settle2
+          git -C settle2 checkout 3fa22f3c56bfd144002369059bae21676559dfca
+          git clone --filter=blob:none --branch ng https://github.com/alandtse/CommonLibVR.git settle2/extern/CommonLibSSE
+          git -C settle2/extern/CommonLibSSE checkout 909517b
+
+      - name: Configure Settle 2.0.0 (generic x64, no AVX2 requirement)
+        shell: pwsh
+        run: |
+          cmake -S settle2 -B settle2/build -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_MANIFEST_MODE=ON `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static-md
+
+      - name: Build Settle.dll
+        shell: pwsh
+        run: cmake --build settle2/build --config Release
+
+      - name: Validate ABI, layout-sensitive extension, and official Settle backend
+        shell: pwsh
+        run: |
+          $workspace = "${{ github.workspace }}"
+          $fsmpRoot = Join-Path $workspace "hdtSMP64"
+          $fsmpBuild = Join-Path $fsmpRoot "out/build/vs2022-windows-avx2"
+          $dll = Get-ChildItem -Path $fsmpBuild -Recurse -Filter hdtsmp64.dll |
+            Where-Object { $_.FullName -match 'Release' } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $dll) {
+            $dll = Get-ChildItem -Path (Join-Path $workspace "out/plugins") -Recurse -Filter hdtsmp64.dll |
+              Select-Object -First 1
+          }
+          if (-not $dll) { throw "Custom FSMP extension DLL not found" }
+          $pdb = Join-Path $dll.DirectoryName "hdtsmp64.pdb"
+          if (-not (Test-Path $pdb)) { throw "Matching FSMP PDB not found beside DLL" }
+
+          $settleDll = Join-Path $workspace "settle2/build/Release/Settle.dll"
+          if (-not (Test-Path $settleDll)) {
+            $settleDll = (Get-ChildItem -Path (Join-Path $workspace "settle2/build") -Recurse -Filter Settle.dll |
+              Where-Object { $_.FullName -match 'Release' } |
+              Select-Object -First 1).FullName
+          }
+          if (-not $settleDll -or -not (Test-Path $settleDll)) { throw "Settle 2.0 Settle.dll not found" }
+
+          $source = Get-Content (Join-Path $fsmpRoot "src/PluginInterfaceImpl.cpp") -Raw
+          if ($source.Contains("MSG_WORLD_COLLISION_INTERFACE")) {
+            throw "Custom FSMP still advertises the Settle 1.x interface; Settle 2.0 would select legacy mode"
+          }
+
+          $fsmpText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($dll.FullName))
+          if (-not $fsmpText.Contains("GTFSMP_GetContactBridgeV1")) { throw "GTSoftBody bridge export missing" }
+          if (-not $fsmpText.Contains("guardDiscontinuities")) { throw "Discontinuity Guard config missing" }
+
+          $pdbText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($pdb))
+          if (-not $pdbText.Contains("ExternalClaim")) { throw "GPUSMP mesh-owner API missing from PDB" }
+
+          $ini = Get-Content (Join-Path $workspace "settle2/data/SKSE/Plugins/Settle.ini") -Raw
+          if (-not $ini.Contains("bAutoHug") -or -not $ini.Contains("bRidingHug")) {
+            throw "Settle 2.0 INI migration settings missing"
+          }
+
+          Write-Host "Validated: GTSoftBody bridge, Guard, GPUSMP Owner API, legacy Settle interface disabled, Settle 2.0 DLL present"
+
+      - name: Package combined v2 build and official-FSMP-only Settle
+        shell: pwsh
+        run: |
+          $workspace = "${{ github.workspace }}"
+          $dist = Join-Path $workspace "dist"
+          $combined = Join-Path $dist "combined/Data"
+          $official = Join-Path $dist "official-fsmp/Data"
+          $pluginCombined = Join-Path $combined "SKSE/Plugins"
+          $pluginOfficial = Join-Path $official "SKSE/Plugins"
+          New-Item -ItemType Directory -Force -Path $pluginCombined, $pluginOfficial | Out-Null
+
+          $fsmpBuild = Join-Path $workspace "hdtSMP64/out/build/vs2022-windows-avx2"
+          $fsmpDll = Get-ChildItem -Path $fsmpBuild -Recurse -Filter hdtsmp64.dll |
+            Where-Object { $_.FullName -match 'Release' } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $fsmpDll) {
+            $fsmpDll = Get-ChildItem -Path (Join-Path $workspace "out/plugins") -Recurse -Filter hdtsmp64.dll |
+              Select-Object -First 1
+          }
+          $fsmpPdb = Join-Path $fsmpDll.DirectoryName "hdtsmp64.pdb"
+          $settleDll = Join-Path $workspace "settle2/build/Release/Settle.dll"
+          if (-not (Test-Path $settleDll)) {
+            $settleDll = (Get-ChildItem -Path (Join-Path $workspace "settle2/build") -Recurse -Filter Settle.dll |
+              Where-Object { $_.FullName -match 'Release' } |
+              Select-Object -First 1).FullName
+          }
+
+          Copy-Item $fsmpDll.FullName (Join-Path $pluginCombined "hdtSMP64.dll")
+          Copy-Item $fsmpPdb (Join-Path $pluginCombined "hdtSMP64.pdb")
+          Copy-Item $settleDll (Join-Path $pluginCombined "Settle.dll")
+          Copy-Item $settleDll (Join-Path $pluginOfficial "Settle.dll")
+
+          Copy-Item (Join-Path $workspace "settle2/data/*") $combined -Recurse -Force
+          Copy-Item (Join-Path $workspace "settle2/data/*") $official -Recurse -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $dist "combined/Docs/Settle"), (Join-Path $dist "official-fsmp/Docs/Settle") | Out-Null
+          Copy-Item (Join-Path $workspace "settle2/release/docs/Settle_ReadMe.txt") (Join-Path $dist "combined/Docs/Settle/")
+          Copy-Item (Join-Path $workspace "settle2/release/docs/Settle_ReadMe.txt") (Join-Path $dist "official-fsmp/Docs/Settle/")
+
+      - name: Upload combined SettleGTSoftBodyGuard v2
+        uses: actions/upload-artifact@v4
+        with:
+          name: SettleGTSoftBodyGuard-v2-Combined-AVX2
+          path: dist/combined/
+          if-no-files-found: error
+
+      - name: Upload Settle 2.0 for official FSMP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Settle-2.0-Official-FSMP
+          path: dist/official-fsmp/
+          if-no-files-found: error
