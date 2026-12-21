@@ -31,9 +31,9 @@ jobs:
       - name: Clone custom FSMP extension base
         shell: bash
         run: |
-          git clone https://github.com/Flob26/Settle-hdtSMP64.git hdtSMP64
+          git clone --branch flobrim-world-collision https://github.com/Flob26/Settle-hdtSMP64.git hdtSMP64
           cd hdtSMP64
-          git checkout b9364b80257786d2077598ee6eb81af9c8c4ff17
+          git checkout 030db060cc983734c62805e2106d279c2a82e45b
           git submodule update --init --recursive --depth 1 || git submodule update --init --recursive
 
       - name: Apply GTSoftBody + Guard + GPUSMP extension patch
