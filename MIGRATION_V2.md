@@ -10,7 +10,7 @@ The project's custom FSMP extension remains optional and exists for GTSoftBody, 
 
 The repository's v2 workflow performs the complete build in one run:
 
-- Builds the custom FSMP extension from the pinned `Settle-hdtSMP64@b9364b8` base with the existing layout-safe GTSoftBody, Guard, and Owner API patch.
+- Builds the custom FSMP extension from the pinned `Settle-hdtSMP64@030db06` base with the existing layout-safe GTSoftBody, Guard, and Owner API patch.
 - Applies `patch/settle_v2_official_backend.patch` to suppress the legacy Settle 1.x interface advertisement.
 - Builds upstream Settle 2.0.0 as a generic x64 `Settle.dll`, using its pinned CommonLibSSE-NG dependency.
 - Packages a combined configuration and a Settle-only configuration for unmodified official FSMP.
@@ -41,5 +41,5 @@ Build validation cannot prove game runtime behavior. The release must also be ch
 ## Source revisions
 
 - Settle 2.0.0: [Flob26/Settle commit 3fa22f3](https://github.com/Flob26/Settle/commit/3fa22f3c56bfd144002369059bae21676559dfca)
-- Custom FSMP base: [Flob26/Settle-hdtSMP64 commit b9364b8](https://github.com/Flob26/Settle-hdtSMP64/commit/b9364b80257786d2077598ee6eb81af9c8c4ff17)
+- Custom FSMP base: [Flob26/Settle-hdtSMP64 commit 030db06](https://github.com/Flob26/Settle-hdtSMP64/commit/030db060cc983734c62805e2106d279c2a82e45b)
 - Guard reference: [YoucefNabil/FSMP-Discontinuity-Guard commit 2482933](https://github.com/YoucefNabil/FSMP-Discontinuity-Guard/commit/2482933c2aa0e15d679eb9ffbf1696d45992bf42)
