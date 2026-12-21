@@ -54,7 +54,7 @@ Settle 2.0's legacy fork interface message is explicitly suppressed in the custo
 ## Pinned source revisions
 
 - Settle 2.0.0: [Flob26/Settle @ 3fa22f3](https://github.com/Flob26/Settle/commit/3fa22f3c56bfd144002369059bae21676559dfca)
-- Custom FSMP base: [Flob26/Settle-hdtSMP64 @ b9364b8](https://github.com/Flob26/Settle-hdtSMP64/commit/b9364b80257786d2077598ee6eb81af9c8c4ff17)
+- Custom FSMP base: [Flob26/Settle-hdtSMP64 @ 030db06](https://github.com/Flob26/Settle-hdtSMP64/commit/b9364b80257786d2077598ee6eb81af9c8c4ff17)
 - Guard reference: [YoucefNabil/FSMP-Discontinuity-Guard @ 2482933](https://github.com/YoucefNabil/FSMP-Discontinuity-Guard/commit/2482933c2aa0e15d679eb9ffbf1696d45992bf42)
 
 ## Build verification
